@@ -286,13 +286,30 @@ export class CanvasManager {
         const maxDim = Math.max(canvas.width, canvas.height);
         scale = Math.min(scale, this.options.maxSnapshotDimension / maxDim);
       }
-      const width = canvas.width * scale;
-      const height = canvas.height * scale;
+      const width = Math.round(canvas.width * scale);
+      const height = Math.round(canvas.height * scale);
 
-      const bitmap = await createImageBitmap(canvas, {
-        resizeWidth: width,
-        resizeHeight: height,
-      });
+      // Safari (WebKit) handles createImageBitmap resize synchronously on the main
+      // thread, causing >20ms blocking for large canvases. Chrome defers this to a
+      // worker. Use OffscreenCanvas for async scaling on Safari — drawImage on an
+      // OffscreenCanvas does not block the main thread on Safari.
+      // See: https://github.com/highlight/highlight/issues/6775
+      let bitmap: ImageBitmap;
+      const ua = this.options.win?.navigator?.userAgent ?? "";
+      const isSafari =
+        /^((?!chrome|android).)*safari/i.test(ua) &&
+        typeof OffscreenCanvas !== "undefined";
+      if (isSafari) {
+        const offscreen = new OffscreenCanvas(width, height);
+        const ctx = offscreen.getContext("2d") as OffscreenCanvasRenderingContext2D;
+        ctx.drawImage(canvas, 0, 0, width, height);
+        bitmap = await createImageBitmap(offscreen);
+      } else {
+        bitmap = await createImageBitmap(canvas, {
+          resizeWidth: width,
+          resizeHeight: height,
+        });
+      }
       this.debug(canvas, 'created image bitmap', {
         width: bitmap.width,
         height: bitmap.height,
@@ -482,13 +499,26 @@ export class CanvasManager {
               if (maxSnapshotDimension) {
                 scale = Math.min(scale, maxSnapshotDimension / maxDim);
               }
-              const width = actualWidth * scale;
-              const height = actualHeight * scale;
+              const width = Math.round(actualWidth * scale);
+              const height = Math.round(actualHeight * scale);
 
-              const bitmap = await createImageBitmap(video, {
-                resizeWidth: width,
-                resizeHeight: height,
-              });
+              // Safari: use OffscreenCanvas for async scaling (same reason as canvas snapshot)
+              let bitmap: ImageBitmap;
+              const ua = this.options.win?.navigator?.userAgent ?? "";
+              const isSafari =
+                /^((?!chrome|android).)*safari/i.test(ua) &&
+                typeof OffscreenCanvas !== "undefined";
+              if (isSafari) {
+                const offscreen = new OffscreenCanvas(width, height);
+                const ctx = offscreen.getContext("2d") as OffscreenCanvasRenderingContext2D;
+                ctx.drawImage(video, 0, 0, width, height);
+                bitmap = await createImageBitmap(offscreen);
+              } else {
+                bitmap = await createImageBitmap(video, {
+                  resizeWidth: width,
+                  resizeHeight: height,
+                });
+              }
 
               const outputScale = Math.max(boxWidth, boxHeight) / maxDim;
               const outputWidth = actualWidth * outputScale;
